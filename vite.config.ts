@@ -11,13 +11,13 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, path.resolve(__dirname), "");
   const define = {
     "import.meta.env.VITE_SUPABASE_URL": JSON.stringify(
-      env.VITE_SUPABASE_URL || "https://bqtyenlcdefllyiodfoo.supabase.co"
+      env.VITE_SUPABASE_URL || "https://fxiccewbnyyuprmrwdby.supabase.co"
     ),
     "import.meta.env.VITE_SUPABASE_PROJECT_ID": JSON.stringify(
-      env.VITE_SUPABASE_PROJECT_ID || "bqtyenlcdefllyiodfoo"
+      env.VITE_SUPABASE_PROJECT_ID || "fxiccewbnyyuprmrwdby"
     ),
     "import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY": JSON.stringify(
-      env.VITE_SUPABASE_PUBLISHABLE_KEY || "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJxdHllbmxjZGVmbGx5aW9kZm9vIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzI5NzI5OTgsImV4cCI6MjA4ODU0ODk5OH0.mz3WhdNnycLksfCLJjRr6I7tJ1DJjdxY8338II2IzF4"
+      env.VITE_SUPABASE_PUBLISHABLE_KEY || "sb_publishable_-ItT6oJjnLiXPzOhoGh20Q_lhAeRaso"
     ),
   };
 
