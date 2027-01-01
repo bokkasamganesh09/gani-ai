@@ -1,0 +1,75 @@
+name: Gani-AI Daily Feature Agent
+
+on:
+  schedule:
+    # Run daily at 03:45 UTC (09:15 IST)
+    - cron: "45 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  daily-feature:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check Gemini API secret
+        id: check_secret
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [ -z "$GEMINI_API_KEY" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Gani-AI Daily Feature Agent skipped"
+              echo "Add a \`GEMINI_API_KEY\` secret under **Settings -> Secrets and variables -> Actions** to enable automated daily feature PRs."
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Node.js
+        if: steps.check_secret.outputs.configured == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        if: steps.check_secret.outputs.configured == 'true'
+        run: npm ci
+
+      - name: Generate scoped feature update
+        if: steps.check_secret.outputs.configured == 'true'
+        id: agent
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: node .github/scripts/daily-feature-agent.mjs
+
+      - name: Verify TypeScript, lint, tests, and build
+        if: steps.check_secret.outputs.configured == 'true' && steps.agent.outputs.changed == 'true'
+        run: |
+          npx tsc --noEmit
+          npm run lint
+          npm test
+          npm run build
+
+      - name: Open Pull Request
+        if: steps.check_secret.outputs.configured == 'true' && steps.agent.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BRANCH: ${{ steps.agent.outputs.branch }}
+          PR_TITLE: ${{ steps.agent.outputs.title }}
+          PR_BODY: ${{ steps.agent.outputs.summary }}
+        run: |
+          git config user.name "gani-ai-automation[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          git add -A
+          git commit -m "$PR_TITLE"
+          git push -u origin "$BRANCH"
+          gh pr create --base main --head "$BRANCH" --title "$PR_TITLE" --body "$PR_BODY"
