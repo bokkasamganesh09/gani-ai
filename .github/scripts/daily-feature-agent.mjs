@@ -35,7 +35,7 @@ ${readSafe("src/App.tsx")}
 `;
 
 const resp = await fetch(
-  `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+  `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`,
   {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -56,7 +56,8 @@ if (!rawText) {
   throw new Error("Empty response from Gemini API");
 }
 
-const plan = JSON.parse(rawText);
+const cleaned = rawText.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+const plan = JSON.parse(cleaned);
 const files = Array.isArray(plan?.files) ? plan.files : [];
 let wrote = 0;
 
