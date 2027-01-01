@@ -6,8 +6,8 @@ on:
   pull_request:
     branches: [main]
   schedule:
-    # Run daily at 03:30 UTC (09:00 IST)
-    - cron: "30 3 * * *"
+    # Run every 5 hours in the cloud (independent of laptop state)
+    - cron: "0 */5 * * *"
   workflow_dispatch:
 
 jobs:

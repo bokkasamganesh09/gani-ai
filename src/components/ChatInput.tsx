@@ -1,5 +1,18 @@
-import { useState, useRef, useEffect, useCallback } from "react";
-import { Send, Square, Paperclip, X, FileText, Camera, Check, Sparkles, MessageSquareText } from "lucide-react";
+import { useState, useRef, useEffect, useCallback, type RefObject } from "react";
+import {
+  Send,
+  Square,
+  Paperclip,
+  X,
+  FileText,
+  Camera,
+  Check,
+  Sparkles,
+  MessageSquareText,
+  Mic,
+  MicOff,
+  SlidersHorizontal,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { uploadFile, ACCEPTED_TYPES, MAX_FILE_SIZE } from "@/lib/storage";
 import type { Attachment } from "@/lib/chat";
@@ -9,10 +22,29 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { cn } from "@/lib/utils";
 import type { ImageOptions } from "@/lib/imageGen";
 import { IMAGE_STYLES, ASPECT_RATIOS, sanitizeImageStyle, sanitizeAspectRatio } from "@/lib/imageGen";
+import {
+  AI_MODELS_2026,
+  EFFORT_LEVELS,
+  RESPONSE_MODES,
+  getModelOption,
+  type ReasoningEffort,
+  type ResponseMode,
+} from "@/lib/aiModels";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 
 type ComposerMode = "chat" | "image";
+
+interface BrowserSpeechRecognition {
+  lang: string;
+  interimResults: boolean;
+  continuous: boolean;
+  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onerror: ((event: { error?: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
 
 interface ChatInputProps {
   onSend: (
@@ -24,9 +56,30 @@ interface ChatInputProps {
   onStop?: () => void;
   isLoading: boolean;
   disabled?: boolean;
+  inputRef?: RefObject<HTMLTextAreaElement>;
+  selectedModel?: string;
+  onModelChange?: (modelId: string) => void;
+  effort?: ReasoningEffort;
+  onEffortChange?: (effort: ReasoningEffort) => void;
+  responseMode?: ResponseMode;
+  onResponseModeChange?: (mode: ResponseMode) => void;
+  draftPrompt?: { text: string; nonce: number } | null;
 }
 
-export function ChatInput({ onSend, onStop, isLoading, disabled }: ChatInputProps) {
+export function ChatInput({
+  onSend,
+  onStop,
+  isLoading,
+  disabled,
+  inputRef,
+  selectedModel,
+  onModelChange,
+  effort = "medium",
+  onEffortChange,
+  responseMode = "standard",
+  onResponseModeChange,
+  draftPrompt,
+}: ChatInputProps) {
   const { user } = useAuth();
   const [mode, setMode] = useState<ComposerMode>("chat");
   const [input, setInput] = useState("");
@@ -34,6 +87,8 @@ export function ChatInput({ onSend, onStop, isLoading, disabled }: ChatInputProp
   const [previews, setPreviews] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [listening, setListening] = useState(false);
+  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
   const [imageStyle, setImageStyle] = useState<string>(
     () => sanitizeImageStyle(localStorage.getItem("imageStyle"), "localStorage"),
   );
@@ -93,15 +148,68 @@ export function ChatInput({ onSend, onStop, isLoading, disabled }: ChatInputProp
     }, 300);
     return () => clearTimeout(t);
   }, [user, imageStyle, aspectRatio]);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const internalTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const textareaRef = inputRef ?? internalTextareaRef;
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (draftPrompt?.text) {
+      setMode("chat");
+      setInput(draftPrompt.text);
+      textareaRef.current?.focus();
+    }
+  }, [draftPrompt, textareaRef]);
+
+  useEffect(() => {
+    return () => {
+      recognitionRef.current?.stop();
+    };
+  }, []);
+
+  const toggleVoiceInput = () => {
+    if (listening) {
+      recognitionRef.current?.stop();
+      setListening(false);
+      return;
+    }
+    const win = window as unknown as {
+      SpeechRecognition?: new () => BrowserSpeechRecognition;
+      webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
+    };
+    const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      toast.info("Voice dictation is not supported in this browser.");
+      return;
+    }
+    const rec = new SpeechRec();
+    rec.lang = navigator.language || "en-US";
+    rec.interimResults = false;
+    rec.continuous = false;
+    rec.onresult = (event) => {
+      const spoken = Array.from({ length: event.results.length })
+        .map((_, idx) => event.results[idx]?.[0]?.transcript ?? "")
+        .join(" ")
+        .trim();
+      if (spoken) {
+        setInput((prev) => (prev.trim() ? `${prev.trim()} ${spoken}` : spoken));
+      }
+    };
+    rec.onerror = () => {
+      setListening(false);
+      toast.error("Could not capture voice input.");
+    };
+    rec.onend = () => setListening(false);
+    recognitionRef.current = rec;
+    setListening(true);
+    rec.start();
+  };
 
   useEffect(() => {
     if (textareaRef.current) {
       textareaRef.current.style.height = "auto";
       textareaRef.current.style.height = Math.min(textareaRef.current.scrollHeight, 160) + "px";
     }
-  }, [input]);
+  }, [input, textareaRef]);
 
   useEffect(() => {
     const urls: string[] = [];
@@ -209,34 +317,123 @@ export function ChatInput({ onSend, onStop, isLoading, disabled }: ChatInputProp
       )}
       <div className="bg-background px-4 pb-4 pt-2">
         <div className="max-w-3xl mx-auto">
-          <div className="mb-2 flex items-center gap-2">
-            <div className="inline-flex items-center rounded-full border border-border bg-card p-1 shadow-sm">
-              <button
-                type="button"
-                onClick={() => setMode("chat")}
-                className={cn(
-                  "inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors",
-                  mode === "chat"
-                    ? "bg-primary text-primary-foreground shadow-sm"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                <MessageSquareText className="h-3.5 w-3.5" />
-                Chat
-              </button>
-              <button
-                type="button"
-                onClick={() => setMode("image")}
-                className={cn(
-                  "inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors",
-                  mode === "image"
-                    ? "bg-primary text-primary-foreground shadow-sm"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                Create image
-              </button>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center rounded-full border border-border bg-card p-1 shadow-sm">
+                <button
+                  type="button"
+                  onClick={() => setMode("chat")}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors",
+                    mode === "chat"
+                      ? "bg-primary text-primary-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <MessageSquareText className="h-3.5 w-3.5" />
+                  Chat
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMode("image")}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors",
+                    mode === "image"
+                      ? "bg-primary text-primary-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Create image
+                </button>
+              </div>
+              {mode === "chat" && onModelChange && (
+                <Popover>
+                  <PopoverTrigger asChild>
+                    <button
+                      type="button"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors shadow-sm"
+                      title="Select 2026 AI model, reasoning effort, and mode"
+                    >
+                      <SlidersHorizontal className="h-3.5 w-3.5 text-primary" />
+                      <span className="max-w-[170px] truncate text-foreground font-medium">
+                        {getModelOption(selectedModel).label}
+                      </span>
+                      <span className="hidden sm:inline text-[11px] text-muted-foreground">
+                        • {EFFORT_LEVELS.find((e) => e.value === effort)?.label}
+                      </span>
+                    </button>
+                  </PopoverTrigger>
+                  <PopoverContent align="start" className="w-80 p-3 space-y-3">
+                    <div>
+                      <p className="text-xs font-medium text-foreground mb-1.5">2026 AI Models</p>
+                      <div className="space-y-1 max-h-48 overflow-y-auto pr-0.5">
+                        {AI_MODELS_2026.map((m) => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => onModelChange(m.id)}
+                            className={cn(
+                              "w-full flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs text-left hover:bg-muted transition-colors",
+                              selectedModel === m.id && "bg-muted text-foreground font-medium",
+                            )}
+                          >
+                            <div className="min-w-0">
+                              <div className="truncate">{m.label}</div>
+                              <div className="text-[10px] text-muted-foreground truncate">{m.providerLabel}</div>
+                            </div>
+                            {selectedModel === m.id && <Check className="w-3.5 h-3.5 shrink-0 text-primary" />}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    {onEffortChange && (
+                      <div>
+                        <p className="text-xs font-medium text-foreground mb-1.5">Reasoning Effort</p>
+                        <div className="grid grid-cols-3 gap-1">
+                          {EFFORT_LEVELS.map((lvl) => (
+                            <button
+                              key={lvl.value}
+                              type="button"
+                              onClick={() => onEffortChange(lvl.value)}
+                              className={cn(
+                                "rounded-md px-2 py-1 text-xs border transition-colors",
+                                effort === lvl.value
+                                  ? "bg-muted text-foreground font-medium border-border"
+                                  : "border-transparent text-muted-foreground hover:bg-muted",
+                              )}
+                            >
+                              {lvl.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {onResponseModeChange && (
+                      <div>
+                        <p className="text-xs font-medium text-foreground mb-1.5">Response Mode</p>
+                        <div className="grid grid-cols-2 gap-1">
+                          {RESPONSE_MODES.map((rm) => (
+                            <button
+                              key={rm.value}
+                              type="button"
+                              onClick={() => onResponseModeChange(rm.value)}
+                              className={cn(
+                                "rounded-md px-2 py-1 text-xs text-left border transition-colors truncate",
+                                responseMode === rm.value
+                                  ? "bg-muted text-foreground font-medium border-border"
+                                  : "border-transparent text-muted-foreground hover:bg-muted",
+                              )}
+                            >
+                              {rm.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </PopoverContent>
+                </Popover>
+              )}
             </div>
             {mode === "image" && (
               <p className="text-[11px] text-muted-foreground">
@@ -309,6 +506,20 @@ export function ChatInput({ onSend, onStop, isLoading, disabled }: ChatInputProp
               title="Attach file"
             >
               <Paperclip className="w-4 h-4" />
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className={cn(
+                "rounded-xl h-9 w-9 shrink-0 text-muted-foreground hover:text-foreground",
+                listening && "text-primary bg-primary/10",
+              )}
+              onClick={toggleVoiceInput}
+              disabled={isDisabled}
+              title={listening ? "Stop voice dictation" : "Voice dictation"}
+            >
+              {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
             </Button>
             {mode === "image" && (
               <Popover>

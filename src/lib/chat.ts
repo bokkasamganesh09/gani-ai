@@ -12,6 +12,7 @@ const CHAT_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/chat`;
 import { extractPdfText } from "@/lib/pdfExtract";
 import { extractDocxText } from "@/lib/docxExtract";
 import { edgeFunctionHeaders, getRequiredAccessToken } from "@/lib/authSession";
+import type { ReasoningEffort, ResponseMode } from "@/lib/aiModels";
 
 /** Convert an image URL to a base64 data URI so the AI model can see it */
 export async function imageUrlToBase64(url: string): Promise<string> {
@@ -89,6 +90,10 @@ export async function streamChat({
   onError,
   signal,
   systemContext,
+  model,
+  effort,
+  mode,
+  customInstructions,
 }: {
   messages: Message[];
   onDelta: (text: string) => void;
@@ -96,6 +101,10 @@ export async function streamChat({
   onError: (error: string) => void;
   signal?: AbortSignal;
   systemContext?: string | null;
+  model?: string;
+  effort?: ReasoningEffort;
+  mode?: ResponseMode;
+  customInstructions?: string;
 }) {
   try {
     const accessToken = await getRequiredAccessToken("Please sign in to chat with Gani-AI");
@@ -106,7 +115,13 @@ export async function streamChat({
     const resp = await fetch(CHAT_URL, {
       method: "POST",
       headers: edgeFunctionHeaders(accessToken),
-      body: JSON.stringify({ messages: finalMessages }),
+      body: JSON.stringify({
+        messages: finalMessages,
+        model,
+        effort,
+        mode,
+        customInstructions,
+      }),
       signal,
     });
 

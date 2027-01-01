@@ -1,9 +1,9 @@
-name: Gani-AI Daily Feature Agent
+name: Gani-AI 5-Hour Feature Agent
 
 on:
   schedule:
-    # Run daily at 03:45 UTC (09:15 IST)
-    - cron: "45 3 * * *"
+    # Run every 5 hours in GitHub cloud even when laptop is off
+    - cron: "15 */5 * * *"
   workflow_dispatch:
 
 permissions:
@@ -11,7 +11,7 @@ permissions:
   pull-requests: write
 
 jobs:
-  daily-feature:
+  auto-feature:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -25,8 +25,8 @@ jobs:
           if [ -z "$GEMINI_API_KEY" ]; then
             echo "configured=false" >> "$GITHUB_OUTPUT"
             {
-              echo "### Gani-AI Daily Feature Agent skipped"
-              echo "Add a \`GEMINI_API_KEY\` secret under **Settings -> Secrets and variables -> Actions** to enable automated daily feature PRs."
+              echo "### Gani-AI 5-Hour Feature Agent skipped"
+              echo "Add \`GEMINI_API_KEY\` or \`GEMINI_APIKEY\` under **Settings -> Secrets and variables -> Actions** to enable automated feature PRs."
             } >> "$GITHUB_STEP_SUMMARY"
           else
             echo "configured=true" >> "$GITHUB_OUTPUT"
@@ -43,7 +43,7 @@ jobs:
         if: steps.check_secret.outputs.configured == 'true'
         run: npm ci
 
-      - name: Generate scoped feature update
+      - name: Generate scoped feature update (UI & colors locked)
         if: steps.check_secret.outputs.configured == 'true'
         id: agent
         env:
@@ -57,8 +57,20 @@ jobs:
           npm run lint
           npm test
           npm run build
+          git checkout -- supabase/functions/mcp/index.ts
 
-      - name: Open Pull Request
+      - name: Verify UI and color lock
+        if: steps.check_secret.outputs.configured == 'true' && steps.agent.outputs.changed == 'true'
+        run: |
+          CHANGED=$(git diff --name-only)
+          for locked in src/index.css tailwind.config.ts components.json; do
+            if echo "$CHANGED" | grep -qx "$locked"; then
+              echo "Blocked: $locked is locked against automated edits"
+              exit 1
+            fi
+          done
+
+      - name: Open Pull Request and auto-merge verified feature
         if: steps.check_secret.outputs.configured == 'true' && steps.agent.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -72,4 +84,6 @@ jobs:
           git add -A
           git commit -m "$PR_TITLE"
           git push -u origin "$BRANCH"
-          gh pr create --base main --head "$BRANCH" --title "$PR_TITLE" --body "$PR_BODY"
+          PR_URL=$(gh pr create --base main --head "$BRANCH" --title "$PR_TITLE" --body "$PR_BODY")
+          echo "Created PR: $PR_URL" >> "$GITHUB_STEP_SUMMARY"
+          gh pr merge "$PR_URL" --squash --delete-branch || echo "PR awaiting review/merge: $PR_URL"

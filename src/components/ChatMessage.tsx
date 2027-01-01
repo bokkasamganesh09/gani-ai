@@ -1,6 +1,6 @@
 import { motion } from "framer-motion";
 import ReactMarkdown from "react-markdown";
-import { Check, Copy, Pencil, RefreshCw, X, FileText, ExternalLink } from "lucide-react";
+import { Check, Copy, Pencil, RefreshCw, X, FileText, ExternalLink, Volume2, VolumeX } from "lucide-react";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { oneDark, oneLight } from "react-syntax-highlighter/dist/esm/styles/prism";
 import type { Message } from "@/lib/chat";
@@ -85,7 +85,32 @@ export function ChatMessage({ message, isStreaming, isLastAssistant, onEdit, onR
   const { dark } = useTheme();
   const [isEditing, setIsEditing] = useState(false);
   const [editContent, setEditContent] = useState(message.content);
+  const [speaking, setSpeaking] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const supportsSpeech = typeof window !== "undefined" && "speechSynthesis" in window;
+
+  useEffect(() => {
+    return () => {
+      if (speaking && supportsSpeech) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, [speaking, supportsSpeech]);
+
+  const toggleSpeak = () => {
+    if (!supportsSpeech) return;
+    if (speaking) {
+      window.speechSynthesis.cancel();
+      setSpeaking(false);
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(message.content);
+    utterance.onend = () => setSpeaking(false);
+    utterance.onerror = () => setSpeaking(false);
+    setSpeaking(true);
+    window.speechSynthesis.speak(utterance);
+  };
 
   useEffect(() => {
     if (isEditing && textareaRef.current) {
@@ -247,6 +272,25 @@ export function ChatMessage({ message, isStreaming, isLastAssistant, onEdit, onR
                   </button>
                 </TooltipTrigger>
                 <TooltipContent side="bottom"><p>Edit message</p></TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+          )}
+          {!isUser && !isStreaming && supportsSpeech && message.content.trim() && (
+            <TooltipProvider delayDuration={300}>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    onClick={toggleSpeak}
+                    className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-secondary/60 opacity-0 group-hover/msg:opacity-100 transition-all"
+                    aria-label={speaking ? "Stop reading aloud" : "Read aloud"}
+                  >
+                    {speaking ? <VolumeX className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />}
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">
+                  <p>{speaking ? "Stop audio" : "Read aloud"}</p>
+                </TooltipContent>
               </Tooltip>
             </TooltipProvider>
           )}

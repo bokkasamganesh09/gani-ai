@@ -1,8 +1,11 @@
 import { useState, useRef, useCallback, useEffect } from "react";
-import { Menu, Moon, Sun, LogIn, LogOut, User, Settings, UserCog } from "lucide-react";
+import { Menu, Moon, Sun, LogIn, LogOut, Settings, UserCog, Keyboard, Sparkles } from "lucide-react";
 import { ChatMessage } from "@/components/ChatMessage";
 import { ChatInput } from "@/components/ChatInput";
 import { ChatSidebar } from "@/components/ChatSidebar";
+import { KeyboardShortcutsDialog } from "@/components/KeyboardShortcutsDialog";
+import { SettingsDialog } from "@/components/SettingsDialog";
+import { Updates2026Dialog } from "@/components/Updates2026Dialog";
 import { TypingIndicator } from "@/components/TypingIndicator";
 import { WelcomeScreen } from "@/components/WelcomeScreen";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
@@ -20,6 +23,8 @@ import { streamChat, imageUrlToBase64, type Message, type Attachment } from "@/l
 import { generateImage, isImageGenerationRequest, type ImageOptions } from "@/lib/imageGen";
 import { buildPersonalContext } from "@/lib/personalContext";
 import { buildConversationMemory } from "@/lib/conversationMemory";
+import { loadAppSettings, saveAppSettings, type AppSettings } from "@/lib/appSettings";
+import type { AiUpdate2026Entry } from "@/lib/aiModels";
 import { useTheme } from "@/hooks/useTheme";
 import { useAuth } from "@/hooks/useAuth";
 import { getApi } from "@/lib/conversationApi";
@@ -34,12 +39,62 @@ const Index = () => {
   const { user, loading: authLoading, signOut } = useAuth();
   const api = getApi(!!user);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [updatesOpen, setUpdatesOpen] = useState(false);
+  const [appSettings, setAppSettings] = useState<AppSettings>(() => loadAppSettings());
+  const [draftPrompt, setDraftPrompt] = useState<{ text: string; nonce: number } | null>(null);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const chatInputRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const isEditableTarget = (target: EventTarget | null): boolean => {
+      if (!(target instanceof HTMLElement)) return false;
+      const tag = target.tagName;
+      return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
+    };
+
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "/") {
+        e.preventDefault();
+        setShortcutsOpen((prev) => !prev);
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey || shortcutsOpen || settingsOpen || updatesOpen) return;
+      if (isEditableTarget(e.target)) return;
+
+      if (e.key === "/") {
+        e.preventDefault();
+        chatInputRef.current?.focus();
+      } else if (
+        e.key === "Escape" &&
+        !e.defaultPrevented &&
+        !sidebarOpen &&
+        !document.querySelector('[role="dialog"], [role="menu"]')
+      ) {
+        chatInputRef.current?.focus();
+      } else if (e.shiftKey && e.key.toLowerCase() === "d") {
+        e.preventDefault();
+        toggleTheme();
+      }
+    };
+
+    window.addEventListener("keydown", handleGlobalKeyDown);
+    return () => window.removeEventListener("keydown", handleGlobalKeyDown);
+  }, [shortcutsOpen, settingsOpen, updatesOpen, sidebarOpen, toggleTheme]);
+
+  const updateSettings = useCallback((patch: Partial<AppSettings>) => {
+    setAppSettings((prev) => {
+      const next = { ...prev, ...patch };
+      saveAppSettings(next);
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     setActiveId(null);
@@ -73,15 +128,92 @@ const Index = () => {
   const buildSystemContext = useCallback(async () => {
     const [personalContext, conversationMemory] = await Promise.all([
       user ? buildPersonalContext(user.id).catch(() => null) : Promise.resolve(null),
-      buildConversationMemory({
-        conversations,
-        loadMessages: api.loadMessages,
-        activeConversationId: activeId,
-      }),
+      appSettings.memoryEnabled
+        ? buildConversationMemory({
+            conversations,
+            loadMessages: api.loadMessages,
+            activeConversationId: activeId,
+          })
+        : Promise.resolve(null),
     ]);
 
     return [personalContext, conversationMemory].filter(Boolean).join("\n\n") || null;
-  }, [user, conversations, api, activeId]);
+  }, [user, appSettings.memoryEnabled, conversations, api, activeId]);
+
+  const runAssistantStream = useCallback(
+    async (convId: string, history: Message[]) => {
+      const controller = new AbortController();
+      abortRef.current = controller;
+      let assistantContent = "";
+
+      const systemContext = await buildSystemContext();
+      await streamChat({
+        messages: history,
+        signal: controller.signal,
+        systemContext,
+        model: appSettings.model,
+        effort: appSettings.effort,
+        mode: appSettings.mode,
+        customInstructions: appSettings.customInstructions,
+        onDelta: (chunk) => {
+          assistantContent += chunk;
+          setMessages((prev) => {
+            const last = prev[prev.length - 1];
+            if (last?.role === "assistant") {
+              return prev.map((m, i) =>
+                i === prev.length - 1 ? { ...m, content: assistantContent } : m
+              );
+            }
+            return [...prev, { role: "assistant", content: assistantContent, created_at: new Date().toISOString() }];
+          });
+        },
+        onDone: async () => {
+          setIsLoading(false);
+          abortRef.current = null;
+          if (assistantContent) {
+            await api.saveMessage(convId, "assistant", assistantContent);
+          }
+        },
+        onError: (error) => {
+          setIsLoading(false);
+          abortRef.current = null;
+          toast.error(error);
+        },
+      });
+    },
+    [api, appSettings, buildSystemContext],
+  );
+
+  const handleExportChat = useCallback(() => {
+    if (messages.length === 0) return;
+    const conv = conversations.find((c) => c.id === activeId);
+    const title = conv?.title || "gani-ai-chat";
+    const md = [
+      `# ${title}`,
+      "",
+      ...messages.map((m) => `### ${m.role === "user" ? "User" : "Gani-AI"}\n\n${m.content}\n`),
+    ].join("\n");
+    const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "chat"}.md`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }, [activeId, conversations, messages]);
+
+  const handleTry2026Update = useCallback(
+    (entry: AiUpdate2026Entry) => {
+      updateSettings({
+        model: entry.recommendedModel,
+        mode: entry.recommendedMode,
+        effort: entry.recommendedEffort,
+      });
+      setDraftPrompt({ text: entry.samplePrompt, nonce: Date.now() });
+      toast.success(`Applied ${entry.title}`);
+    },
+    [updateSettings],
+  );
 
   const handleNewChat = useCallback(() => {
     setActiveId(null);
@@ -184,44 +316,9 @@ const Index = () => {
         return;
       }
 
-      const controller = new AbortController();
-      abortRef.current = controller;
-
-      let assistantContent = "";
-      const currentConvId = convId;
-
-      const systemContext = await buildSystemContext();
-      await streamChat({
-        messages: newMessages,
-        signal: controller.signal,
-        systemContext,
-        onDelta: (chunk) => {
-          assistantContent += chunk;
-          setMessages((prev) => {
-            const last = prev[prev.length - 1];
-            if (last?.role === "assistant") {
-              return prev.map((m, i) =>
-                i === prev.length - 1 ? { ...m, content: assistantContent } : m
-              );
-            }
-            return [...prev, { role: "assistant", content: assistantContent, created_at: new Date().toISOString() }];
-          });
-        },
-        onDone: async () => {
-          setIsLoading(false);
-          abortRef.current = null;
-          if (assistantContent) {
-            await api.saveMessage(currentConvId, "assistant", assistantContent);
-          }
-        },
-        onError: (error) => {
-          setIsLoading(false);
-          abortRef.current = null;
-          toast.error(error);
-        },
-      });
+      await runAssistantStream(convId, newMessages);
     },
-    [messages, activeId, api, refreshConversations, buildSystemContext, user, navigate]
+    [messages, activeId, api, refreshConversations, runAssistantStream, user, navigate]
   );
 
   const stopStreaming = useCallback(() => {
@@ -249,42 +346,9 @@ const Index = () => {
       setIsLoading(true);
       await api.saveMessage(activeId, "user", newContent);
 
-      const controller = new AbortController();
-      abortRef.current = controller;
-      let assistantContent = "";
-
-      const systemContext = await buildSystemContext();
-      await streamChat({
-        messages: newMessages,
-        signal: controller.signal,
-        systemContext,
-        onDelta: (chunk) => {
-          assistantContent += chunk;
-          setMessages((prev) => {
-            const last = prev[prev.length - 1];
-            if (last?.role === "assistant") {
-              return prev.map((m, i) =>
-                i === prev.length - 1 ? { ...m, content: assistantContent } : m
-              );
-            }
-            return [...prev, { role: "assistant", content: assistantContent, created_at: new Date().toISOString() }];
-          });
-        },
-        onDone: async () => {
-          setIsLoading(false);
-          abortRef.current = null;
-          if (assistantContent) {
-            await api.saveMessage(activeId, "assistant", assistantContent);
-          }
-        },
-        onError: (error) => {
-          setIsLoading(false);
-          abortRef.current = null;
-          toast.error(error);
-        },
-      });
+      await runAssistantStream(activeId, newMessages);
     },
-    [activeId, messages, isLoading, api, buildSystemContext, user, navigate]
+    [activeId, messages, isLoading, api, runAssistantStream, user, navigate]
   );
 
   const handleRegenerate = useCallback(async () => {
@@ -303,41 +367,8 @@ const Index = () => {
     setMessages(truncated);
     setIsLoading(true);
 
-    const controller = new AbortController();
-    abortRef.current = controller;
-    let assistantContent = "";
-
-    const systemContext = await buildSystemContext();
-    await streamChat({
-      messages: truncated,
-      signal: controller.signal,
-      systemContext,
-      onDelta: (chunk) => {
-        assistantContent += chunk;
-        setMessages((prev) => {
-          const last = prev[prev.length - 1];
-          if (last?.role === "assistant") {
-            return prev.map((m, i) =>
-              i === prev.length - 1 ? { ...m, content: assistantContent } : m
-            );
-          }
-          return [...prev, { role: "assistant", content: assistantContent, created_at: new Date().toISOString() }];
-        });
-      },
-      onDone: async () => {
-        setIsLoading(false);
-        abortRef.current = null;
-        if (assistantContent) {
-          await api.saveMessage(activeId, "assistant", assistantContent);
-        }
-      },
-      onError: (error) => {
-        setIsLoading(false);
-        abortRef.current = null;
-        toast.error(error);
-      },
-    });
-  }, [activeId, messages, isLoading, api, buildSystemContext, user, navigate]);
+    await runAssistantStream(activeId, truncated);
+  }, [activeId, messages, isLoading, api, runAssistantStream, user, navigate]);
 
   const sidebarContent = (
     <ChatSidebar
@@ -347,6 +378,8 @@ const Index = () => {
       onNew={handleNewChat}
       onDelete={handleDeleteChat}
       onRename={handleRenameChat}
+      onExport={handleExportChat}
+      canExport={messages.length > 0}
     />
   );
 
@@ -377,6 +410,36 @@ const Index = () => {
             </h1>
           </div>
           <div className="ml-auto flex items-center gap-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setUpdatesOpen(true)}
+              className="shrink-0 gap-1.5 text-xs"
+              title="2026 AI Updates (ChatGPT, Gemini, Claude)"
+            >
+              <Sparkles className="w-4 h-4 text-primary" />
+              <span className="hidden sm:inline">2026 Updates</span>
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => setSettingsOpen(true)}
+              className="shrink-0"
+              title="Assistant settings"
+              aria-label="Assistant settings"
+            >
+              <Settings className="w-5 h-5" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => setShortcutsOpen(true)}
+              className="shrink-0"
+              title="Keyboard shortcuts (Ctrl+/)"
+              aria-label="Keyboard shortcuts"
+            >
+              <Keyboard className="w-5 h-5" />
+            </Button>
             <Button variant="ghost" size="icon" onClick={toggleTheme} className="shrink-0">
               {dark ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
             </Button>
@@ -402,9 +465,13 @@ const Index = () => {
                     <UserCog className="mr-2 h-4 w-4" />
                     My profile & tasks
                   </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => toast.info("Settings coming soon!")}>
+                  <DropdownMenuItem onClick={() => setSettingsOpen(true)}>
                     <Settings className="mr-2 h-4 w-4" />
                     Settings
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => setUpdatesOpen(true)}>
+                    <Sparkles className="mr-2 h-4 w-4" />
+                    2026 AI Updates
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem onClick={signOut} className="text-destructive focus:text-destructive">
@@ -455,8 +522,29 @@ const Index = () => {
           onSend={sendMessage}
           onStop={stopStreaming}
           isLoading={isLoading}
+          inputRef={chatInputRef}
+          selectedModel={appSettings.model}
+          onModelChange={(model) => updateSettings({ model })}
+          effort={appSettings.effort}
+          onEffortChange={(effort) => updateSettings({ effort })}
+          responseMode={appSettings.mode}
+          onResponseModeChange={(mode) => updateSettings({ mode })}
+          draftPrompt={draftPrompt}
         />
       </div>
+      <KeyboardShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
+      <SettingsDialog
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        settings={appSettings}
+        onUpdate={updateSettings}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
+      />
+      <Updates2026Dialog
+        open={updatesOpen}
+        onOpenChange={setUpdatesOpen}
+        onTryUpdate={handleTry2026Update}
+      />
     </div>
   );
 };

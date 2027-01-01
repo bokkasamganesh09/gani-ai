@@ -9,22 +9,32 @@ if (!apiKey) {
 }
 
 const repoRoot = process.cwd();
+const LOCKED_PATHS = new Set([
+  "src/index.css",
+  "tailwind.config.ts",
+  "components.json",
+  "index.html",
+]);
+
 const readSafe = (rel) => {
   const full = path.resolve(repoRoot, rel);
   return fs.existsSync(full) ? fs.readFileSync(full, "utf8").slice(0, 6000) : "";
 };
 
 const basePrompt = `You are maintaining the Gani-AI React + Vite + TypeScript app.
-Review the repo context below and propose ONE small, self-contained, high-value improvement (for example a UX polish, accessibility fix, keyboard shortcut, or unit test).
+Review the repo context below and propose ONE small, self-contained, high-value functional feature, reliability improvement, or test enhancement.
+
+STRICT RULES:
+1. UI & COLOR LOCK: NEVER modify src/index.css, tailwind.config.ts, components.json, or index.html, and NEVER alter the existing theme colors, palette, or overall page layout. New UI elements must reuse existing shadcn/ui components and theme tokens (bg-background, bg-card, text-foreground, text-primary, border-border).
+2. NO ORPHANED COMPONENTS: If you add a new component or helper under src/, you MUST wire/import it into an active page/component (or test it thoroughly) so it is genuinely usable.
+3. SCOPE: Only edit or add files under src/ (never touch secrets, workflows, or .env).
+4. QUALITY: Keep all existing tests passing and ensure TypeScript (npx tsc --noEmit), ESLint (npm run lint), Vitest (npm test), and Vite build (npm run build) pass.
+5. TESTS: In Vitest tests, mock @/integrations/supabase/client when testing auth/network calls.
+
 Return strictly valid JSON with keys:
 - "title": short PR title
 - "summary": concise markdown summary of the change
 - "files": array of { "path": "relative/path/under/src", "content": "full file content" }
-
-Rules:
-- Only edit or add files under src/ (never touch secrets, workflows, or .env).
-- Keep all existing tests passing and ensure TypeScript + ESLint + Vite build pass.
-- In Vitest tests, mock @/integrations/supabase/client when testing auth/network calls.
 
 --- AGENTS.md ---
 ${readSafe("AGENTS.md")}
@@ -34,6 +44,9 @@ ${readSafe("package.json")}
 
 --- src/App.tsx ---
 ${readSafe("src/App.tsx")}
+
+--- src/lib/aiModels.ts ---
+${readSafe("src/lib/aiModels.ts")}
 
 --- src/pages/Index.tsx (top) ---
 ${readSafe("src/pages/Index.tsx")}
@@ -66,6 +79,7 @@ function applyFiles(files) {
   for (const entry of Array.isArray(files) ? files : []) {
     if (!entry || typeof entry.path !== "string" || typeof entry.content !== "string") continue;
     const normalized = entry.path.replace(/\\/g, "/").replace(/^\/+/, "");
+    if (LOCKED_PATHS.has(normalized)) continue;
     if (!normalized.startsWith("src/") || normalized.includes("..")) continue;
     const target = path.resolve(repoRoot, normalized);
     if (!target.startsWith(path.resolve(repoRoot, "src") + path.sep)) continue;
@@ -82,8 +96,10 @@ function verifyRepo() {
       stdio: "pipe",
       encoding: "utf8",
     });
+    execSync("git checkout -- supabase/functions/mcp/index.ts", { stdio: "ignore" });
     return { ok: true, error: "" };
   } catch (err) {
+    execSync("git checkout -- supabase/functions/mcp/index.ts", { stdio: "ignore" });
     const out = [err.stdout, err.stderr].filter(Boolean).join("\n");
     return { ok: false, error: out.slice(-3000) };
   }
