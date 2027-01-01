@@ -2,7 +2,157 @@
 // To take ownership, delete this banner line; the plugin then leaves the file alone.
 // supabase function: mcp
 // Bundled from src/lib/mcp/index.ts by @lovable.dev/mcp-js.
+// src/lib/mcp/index.ts
+import { auth, defineMcp } from "npm:@lovable.dev/mcp-js@3.0.2";
+
+// src/lib/mcp/tools/list-conversations.ts
+import { defineTool } from "npm:@lovable.dev/mcp-js@3.0.2";
+import { z } from "npm:zod@^3.25.76";
+
+// src/lib/mcp/supabase.ts
+import { createClient } from "npm:@supabase/supabase-js@^2.98.0";
+function runtimeEnv(name) {
+  const runtime = globalThis;
+  return runtime.Deno?.env?.get?.(name) ?? runtime.process?.env?.[name];
+}
+function configuredEnv(names) {
+  for (const name of names) {
+    const value = runtimeEnv(name)?.trim();
+    if (value) return value;
+  }
+  return void 0;
+}
+function supabaseProjectUrl() {
+  const url = configuredEnv(["SUPABASE_URL", "VITE_SUPABASE_URL"]);
+  if (!url) throw new Error("SUPABASE_URL (or VITE_SUPABASE_URL) is required");
+  return url;
+}
+function supabasePublishableKey() {
+  const direct = configuredEnv(["SUPABASE_PUBLISHABLE_KEY", "VITE_SUPABASE_PUBLISHABLE_KEY"]);
+  if (direct) return direct;
+  const keyset = runtimeEnv("SUPABASE_PUBLISHABLE_KEYS");
+  if (keyset) {
+    try {
+      const parsed = JSON.parse(keyset);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const keys = parsed;
+        const key = [keys.default, ...Object.values(keys)].find((v) => typeof v === "string" && v.trim().startsWith("sb_publishable_"))?.trim();
+        if (key) return key;
+      }
+    } catch {
+    }
+  }
+  const legacy = configuredEnv(["SUPABASE_ANON_KEY", "VITE_SUPABASE_ANON_KEY"]);
+  if (legacy) return legacy;
+  throw new Error("SUPABASE_PUBLISHABLE_KEY, SUPABASE_PUBLISHABLE_KEYS, or SUPABASE_ANON_KEY is required");
+}
+function supabaseForUser(ctx) {
+  const token = ctx.getToken();
+  if (!token) throw new Error("supabaseForUser requires a verified OAuth token");
+  return createClient(supabaseProjectUrl(), supabasePublishableKey(), {
+    global: { headers: { Authorization: `Bearer ${token}` } },
+    auth: { persistSession: false, autoRefreshToken: false }
+  });
+}
+
+// src/lib/mcp/tools/list-conversations.ts
+var list_conversations_default = defineTool({
+  name: "list_conversations",
+  title: "List conversations",
+  description: "List the signed-in user's most recent chat conversations.",
+  inputSchema: { limit: z.number().int().min(1).max(50).default(20).describe("Max conversations to return.") },
+  annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+  handler: async ({ limit }, ctx) => {
+    if (!ctx.isAuthenticated()) return { content: [{ type: "text", text: "Not authenticated" }], isError: true };
+    const { data, error } = await supabaseForUser(ctx).from("conversations").select("id,title,updated_at").order("updated_at", { ascending: false }).limit(limit);
+    if (error) return { content: [{ type: "text", text: error.message }], isError: true };
+    const conversations = (data ?? []).map((c) => ({ id: c.id, title: c.title, updated_at: c.updated_at }));
+    return { content: [{ type: "text", text: JSON.stringify(conversations) }], structuredContent: { conversations } };
+  }
+});
+
+// src/lib/mcp/tools/get-conversation.ts
+import { defineTool as defineTool2 } from "npm:@lovable.dev/mcp-js@3.0.2";
+import { z as z2 } from "npm:zod@^3.25.76";
+var get_conversation_default = defineTool2({
+  name: "get_conversation_messages",
+  title: "Get conversation messages",
+  description: "Read the messages of one of the signed-in user's conversations.",
+  inputSchema: { conversation_id: z2.string().uuid().describe("Conversation id from list_conversations.") },
+  annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+  handler: async ({ conversation_id }, ctx) => {
+    if (!ctx.isAuthenticated()) return { content: [{ type: "text", text: "Not authenticated" }], isError: true };
+    const { data, error } = await supabaseForUser(ctx).from("messages").select("role,content,created_at").eq("conversation_id", conversation_id).order("created_at", { ascending: true });
+    if (error) return { content: [{ type: "text", text: error.message }], isError: true };
+    const messages = (data ?? []).map((m) => ({ role: m.role, content: m.content, created_at: m.created_at }));
+    return { content: [{ type: "text", text: JSON.stringify(messages) }], structuredContent: { messages } };
+  }
+});
+
+// src/lib/mcp/tools/list-tasks.ts
+import { defineTool as defineTool3 } from "npm:@lovable.dev/mcp-js@3.0.2";
+import { z as z3 } from "npm:zod@^3.25.76";
+var list_tasks_default = defineTool3({
+  name: "list_tasks",
+  title: "List daily tasks",
+  description: "List the signed-in user's daily tasks, optionally filtered by status.",
+  inputSchema: { status: z3.string().optional().describe("Filter by status, e.g. 'todo' or 'done'.") },
+  annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+  handler: async ({ status }, ctx) => {
+    if (!ctx.isAuthenticated()) return { content: [{ type: "text", text: "Not authenticated" }], isError: true };
+    let q = supabaseForUser(ctx).from("daily_tasks").select("id,title,status,priority,due_date,notes").order("created_at", { ascending: false }).limit(100);
+    if (status) q = q.eq("status", status);
+    const { data, error } = await q;
+    if (error) return { content: [{ type: "text", text: error.message }], isError: true };
+    const tasks = (data ?? []).map((t) => ({
+      id: t.id,
+      title: t.title,
+      status: t.status,
+      priority: t.priority,
+      due_date: t.due_date,
+      notes: t.notes
+    }));
+    return { content: [{ type: "text", text: JSON.stringify(tasks) }], structuredContent: { tasks } };
+  }
+});
+
+// src/lib/mcp/tools/create-task.ts
+import { defineTool as defineTool4 } from "npm:@lovable.dev/mcp-js@3.0.2";
+import { z as z4 } from "npm:zod@^3.25.76";
+var create_task_default = defineTool4({
+  name: "create_task",
+  title: "Create daily task",
+  description: "Add a new daily task for the signed-in user.",
+  inputSchema: {
+    title: z4.string().trim().min(1).max(200).describe("Task title."),
+    priority: z4.enum(["low", "medium", "high"]).optional().describe("Task priority."),
+    due_date: z4.string().optional().describe("Due date as YYYY-MM-DD."),
+    notes: z4.string().max(2e3).optional().describe("Optional notes.")
+  },
+  annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  handler: async ({ title, priority, due_date, notes }, ctx) => {
+    if (!ctx.isAuthenticated()) return { content: [{ type: "text", text: "Not authenticated" }], isError: true };
+    const { data, error } = await supabaseForUser(ctx).from("daily_tasks").insert({ user_id: ctx.getUserId(), title, priority, due_date, notes }).select("id,title,status,priority,due_date").single();
+    if (error) return { content: [{ type: "text", text: error.message }], isError: true };
+    const task = { id: data.id, title: data.title, status: data.status, priority: data.priority, due_date: data.due_date };
+    return { content: [{ type: "text", text: `Created task "${task.title}"` }], structuredContent: { task } };
+  }
+});
+
+// src/lib/mcp/index.ts
+var projectRef = "fxiccewbnyyuprmrwdby";
+var mcp_default = defineMcp({
+  name: "ai-chat-hub",
+  title: "AI Chat Hub",
+  version: "0.1.0",
+  instructions: "Tools for AI Chat Hub, a personal AI assistant. Read the user's chat history and manage their daily tasks.",
+  auth: auth.oauth.issuer({
+    issuer: `https://${projectRef}.supabase.co/auth/v1`,
+    acceptedAudiences: "authenticated"
+  }),
+  tools: [list_conversations_default, get_conversation_default, list_tasks_default, create_task_default]
+});
+
 // lovable-mcp-supabase-entry.ts
-import mcp from "npm:C:\\Users\\HP\\Downloads\\gani-ai-main\\gani-ai-main\\src\\lib\\mcp\\index.ts";
 import { createSupabaseHandler } from "npm:@lovable.dev/mcp-js@3.0.2/stacks/supabase";
-Deno.serve(createSupabaseHandler(mcp, { functionName: "mcp" }));
+Deno.serve(createSupabaseHandler(mcp_default, { functionName: "mcp" }));
