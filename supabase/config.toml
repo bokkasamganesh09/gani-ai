@@ -1,0 +1,13 @@
+project_id = "bqtyenlcdefllyiodfoo"
+
+[functions.chat]
+verify_jwt = true
+
+[functions.generate-image]
+verify_jwt = true
+
+[functions.log-analytics]
+verify_jwt = true
+
+[functions.mcp]
+verify_jwt = false

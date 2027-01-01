@@ -1,0 +1,112 @@
+@import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600;9..144,700&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    /* Claude-inspired warm cream palette */
+    --background: 39 38% 95%;          /* #F4F1EA cream */
+    --foreground: 30 14% 14%;          /* deep warm ink */
+
+    --card: 40 33% 97%;
+    --card-foreground: 30 14% 14%;
+
+    --popover: 40 33% 98%;
+    --popover-foreground: 30 14% 14%;
+
+    --primary: 18 64% 48%;             /* Claude terracotta #C96442 */
+    --primary-foreground: 40 33% 98%;
+
+    --secondary: 36 22% 88%;
+    --secondary-foreground: 30 14% 14%;
+
+    --muted: 36 22% 91%;
+    --muted-foreground: 30 8% 42%;
+
+    --accent: 18 64% 48%;
+    --accent-foreground: 40 33% 98%;
+
+    --destructive: 0 70% 50%;
+    --destructive-foreground: 40 33% 98%;
+
+    --border: 36 18% 84%;
+    --input: 36 18% 84%;
+    --ring: 18 64% 48%;
+
+    --radius: 0.75rem;
+
+    --chat-user: 36 22% 88%;            /* user bubble = warm beige */
+    --chat-user-foreground: 30 14% 14%;
+    --chat-assistant: 39 38% 95%;       /* no bubble — same as bg */
+    --chat-assistant-foreground: 30 14% 14%;
+    --chat-surface: 39 38% 95%;
+
+    --sidebar-background: 36 28% 92%;   /* slightly darker cream */
+    --sidebar-foreground: 30 12% 28%;
+    --sidebar-primary: 18 64% 48%;
+    --sidebar-primary-foreground: 40 33% 98%;
+    --sidebar-accent: 36 22% 86%;
+    --sidebar-accent-foreground: 30 14% 14%;
+    --sidebar-border: 36 18% 82%;
+    --sidebar-ring: 18 64% 48%;
+  }
+
+  .dark {
+    /* Claude dark — warm charcoal */
+    --background: 30 8% 12%;
+    --foreground: 36 18% 88%;
+
+    --card: 30 8% 14%;
+    --card-foreground: 36 18% 88%;
+
+    --popover: 30 8% 14%;
+    --popover-foreground: 36 18% 88%;
+
+    --primary: 18 70% 58%;
+    --primary-foreground: 30 8% 12%;
+
+    --secondary: 30 6% 20%;
+    --secondary-foreground: 36 18% 88%;
+
+    --muted: 30 6% 18%;
+    --muted-foreground: 36 10% 60%;
+
+    --accent: 18 70% 58%;
+    --accent-foreground: 30 8% 12%;
+
+    --destructive: 0 70% 55%;
+    --destructive-foreground: 36 18% 88%;
+
+    --border: 30 6% 22%;
+    --input: 30 6% 22%;
+    --ring: 18 70% 58%;
+
+    --chat-user: 30 6% 20%;
+    --chat-user-foreground: 36 18% 88%;
+    --chat-assistant: 30 8% 12%;
+    --chat-assistant-foreground: 36 18% 88%;
+    --chat-surface: 30 8% 12%;
+
+    --sidebar-background: 30 8% 10%;
+    --sidebar-foreground: 36 14% 78%;
+    --sidebar-primary: 18 70% 58%;
+    --sidebar-primary-foreground: 30 8% 12%;
+    --sidebar-accent: 30 6% 18%;
+    --sidebar-accent-foreground: 36 18% 88%;
+    --sidebar-border: 30 6% 20%;
+    --sidebar-ring: 18 70% 58%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+    font-feature-settings: "ss01", "cv11";
+  }
+}
