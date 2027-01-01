@@ -20,7 +20,7 @@ jobs:
       - name: Check Gemini API secret
         id: check_secret
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY || secrets.GEMINI_APIKEY }}
         run: |
           if [ -z "$GEMINI_API_KEY" ]; then
             echo "configured=false" >> "$GITHUB_OUTPUT"
@@ -47,7 +47,7 @@ jobs:
         if: steps.check_secret.outputs.configured == 'true'
         id: agent
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY || secrets.GEMINI_APIKEY }}
         run: node .github/scripts/daily-feature-agent.mjs
 
       - name: Verify TypeScript, lint, tests, and build
